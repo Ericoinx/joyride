@@ -415,6 +415,10 @@ class MainActivity : ComponentActivity() {
                 true
             }
         }
+        options.menu.add("AI provider settings").setOnMenuItemClickListener {
+            startActivity(Intent(this, ProviderSettingsActivity::class.java))
+            true
+        }
         options.menu.add(R.string.sign_out).setOnMenuItemClickListener {
             accessDenied = false
             awaitingLogin = false
