@@ -39,7 +39,7 @@ internal object SkydiveFrames {
 
 internal class SkydiveVideo(context: EglBase.Context,
     val generation: () -> Long, val frame: (Long, Long, Int, Int) -> Unit,
-    val failed: () -> Unit) : VideoEncoderFactory {
+    val failed: () -> Unit, private val injectStimeV3: Boolean = true) : VideoEncoderFactory {
     companion object {
         const val MAX_FPS = 30
 
@@ -81,11 +81,15 @@ internal class SkydiveVideo(context: EglBase.Context,
                     try {
                         val elapsed = (System.nanoTime() - start) / 1000
                         val stamp = ntp + elapsed / 1000
-                        val needed = image.buffer.remaining() + SkydiveFrames.HEADROOM
-                        val storage = spare.getAndSet(null)?.takeIf { it.capacity() >= needed }
-                            ?: ByteBuffer.allocateDirect(needed)
-                        val data = SkydiveFrames.timedSample(image.buffer, stamp, elapsed, storage)
-                        val timed = EncodedImage.builder().setBuffer(data) { spare.compareAndSet(null, storage) }
+                        val timed = if (injectStimeV3) {
+                            val needed = image.buffer.remaining() + SkydiveFrames.HEADROOM
+                            val storage = spare.getAndSet(null)?.takeIf { it.capacity() >= needed }
+                                ?: ByteBuffer.allocateDirect(needed)
+                            val data = SkydiveFrames.timedSample(image.buffer, stamp, elapsed, storage)
+                            EncodedImage.builder().setBuffer(data) { spare.compareAndSet(null, storage) }
+                        } else {
+                            EncodedImage.builder().setBuffer(image.buffer, null)
+                        }
                             .setEncodedWidth(image.encodedWidth).setEncodedHeight(image.encodedHeight)
                             .setCaptureTimeNs(image.captureTimeNs).setRotation(image.rotation)
                             .setFrameType(image.frameType).setQp(image.qp).createEncodedImage()
