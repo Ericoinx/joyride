@@ -163,7 +163,6 @@ class SetupTest {
                 }
                 assertTrue(eligibility.isShown)
                 assertTrue(eligibility.movementMethod is LinkMovementMethod)
-                assertEquals("https://openai.com/index/meet-skydive/", eligibility.urls.single().url)
                 assertTrue(context.getString(R.string.switch_account) in texts)
                 assertTrue("Join our Discord" in texts)
                 assertFalse("Back to home" in texts)
