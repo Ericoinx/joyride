@@ -55,7 +55,7 @@ class MainActivity : ComponentActivity() {
     private val back = OnBackInvokedCallback { goBack() }
     private lateinit var container: ScrollView
     private lateinit var pages: FrameLayout
-    private val current get() = pages.getChildAt(pages.childCount - 1)
+    private val current get() = (pages.childCount - 1 downTo 0).map(pages::getChildAt).firstOrNull { it.tag != "provider_shortcut" }
     private lateinit var page: Page
     private var unwrapped = false
     private var awaitingLogin = false
@@ -135,6 +135,25 @@ class MainActivity : ComponentActivity() {
             }, ::options) { browse(Uri.parse("https://discord.gg/qYBbGmwBhr")) }
         }
         pages.addView(screen, MATCH_PARENT, MATCH_PARENT)
+        if (next == Page.SIGN_IN || next == Page.WELCOME) {
+            val shortcut = android.widget.TextView(this).apply {
+                tag = "provider_shortcut"
+                text = "AI provider settings"
+                textSize = 14f
+                setTextColor(0xff9cc2ff.toInt())
+                setPadding(dp(18), dp(10), dp(18), dp(10))
+                setBackgroundColor(0xaa161b26.toInt())
+                setOnClickListener {
+                    startActivity(Intent(this@MainActivity, ProviderSettingsActivity::class.java))
+                }
+            }
+            val params = FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END
+            ).apply { setMargins(dp(16), dp(16), dp(16), dp(16)) }
+            pages.addView(shortcut, params)
+        }
         if (intro != null) {
             // Cover the greeting in place. Joy stays at his final pose until the new page passes.
             intro.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS

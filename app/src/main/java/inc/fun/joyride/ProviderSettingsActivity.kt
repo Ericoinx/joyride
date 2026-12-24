@@ -28,7 +28,7 @@ class ProviderSettingsActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val saved = ProviderConfigStore.load(this)
+        val (saved, loadError) = ProviderConfigStore.loadWithStatus(this)
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(20), dp(24), dp(28))
@@ -88,7 +88,24 @@ class ProviderSettingsActivity : Activity() {
             setTextColor(0xffaaaaaa.toInt())
             setPadding(0, dp(12), 0, dp(8))
         }
+        if (loadError != null) status.text = "Warning: $loadError"
         page.addView(status)
+        val capView = TextView(this).apply {
+            textSize = 12f
+            setTextColor(0xff8ecae6.toInt())
+            setPadding(0, dp(4), 0, dp(10))
+        }
+        fun updateCapabilities() {
+            val preview = ProviderConfig(
+                provider.selectedItem.toString(),
+                baseUrl.text.toString().trim().trimEnd('/'),
+                model.text.toString().trim(),
+                apiKey.text.toString()
+            )
+            capView.text = "Capabilities: " + ModelCapabilityDetector.detect(preview).summary()
+        }
+        page.addView(capView)
+        updateCapabilities()
         val discover = Button(this).apply {
             text = "Discover available models"
             setOnClickListener { discoverModels() }
@@ -104,6 +121,22 @@ class ProviderSettingsActivity : Activity() {
             }
         }, ViewGroup.LayoutParams(-1, dp(56)))
         page.addView(Button(this).apply {
+            text = "Clear saved key & settings"
+            setOnClickListener {
+                AlertDialog.Builder(this@ProviderSettingsActivity)
+                    .setTitle("Clear provider settings?")
+                    .setMessage("This removes the encrypted API key and resets provider settings.")
+                    .setPositiveButton("Clear") { _, _ ->
+                        ProviderConfigStore.clear(this@ProviderSettingsActivity)
+                        apiKey.setText("")
+                        status.text = "Saved provider settings cleared."
+                        updateCapabilities()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        }, ViewGroup.LayoutParams(-1, dp(48)))
+        page.addView(Button(this).apply {
             text = "Back"
             setOnClickListener { finish() }
         }, ViewGroup.LayoutParams(-1, dp(48)))
@@ -115,6 +148,7 @@ class ProviderSettingsActivity : Activity() {
                 val current = baseUrl.text.toString()
                 if (current.isBlank() || defaults.values.contains(current))
                     baseUrl.setText(defaults.getValue(providers[position]))
+                updateCapabilities()
             }
         }
     }
@@ -122,7 +156,7 @@ class ProviderSettingsActivity : Activity() {
     private fun saveConfig() {
         val name = provider.selectedItem.toString()
         val url = baseUrl.text.toString().trim().trimEnd('/')
-        require(url.startsWith("https://")) { "API base URL must use HTTPS." }
+        require(ProviderModels.isAllowedBaseUrl(url)) { "API base URL must use HTTPS (or HTTP only for localhost/LAN)." }
         require(model.text.toString().isNotBlank()) { "Enter a model name." }
         require(apiKey.text.toString().isNotBlank()) { "Enter an API key." }
         ProviderConfigStore.save(this, ProviderConfig(name, url,

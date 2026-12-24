@@ -53,6 +53,32 @@ internal object ProviderConfigStore {
         }.getOrElse { ProviderConfig() }
     }
 
+    fun loadWithStatus(context: Context): Pair<ProviderConfig, String?> {
+        val encoded = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(ENTRY, null)
+            ?: return ProviderConfig() to null
+        return runCatching {
+            val bytes = Base64.decode(encoded, Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
+            val json = JSONObject(String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8))
+            ProviderConfig(
+                json.getString("provider"),
+                json.getString("baseUrl"),
+                json.getString("model"),
+                json.getString("apiKey")
+            ) to null
+        }.getOrElse { err ->
+            ProviderConfig() to (err.message ?: "Saved provider settings could not be decrypted.")
+        }
+    }
+
+    fun clear(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(ENTRY).apply()
+        runCatching {
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS)
+        }
+    }
+
     fun save(context: Context, config: ProviderConfig) {
         val json = JSONObject().put("provider", config.provider).put("baseUrl", config.baseUrl)
             .put("model", config.model).put("apiKey", config.apiKey)
@@ -69,13 +95,9 @@ internal object ProviderModels {
     fun discover(config: ProviderConfig): List<String> {
         require(config.apiKey.isNotBlank()) { "Enter an API key first." }
         val root = config.baseUrl.trim().trimEnd('/')
-        require(root.startsWith("https://")) { "Provider URL must use HTTPS." }
+        require(isAllowedBaseUrl(root)) { "Provider URL must use HTTPS (or HTTP only for localhost/LAN)." }
         val provider = config.provider
-        val url = when (provider) {
-            "Gemini" -> "$root/models?key=${enc(config.apiKey)}"
-            "Anthropic" -> "$root/models"
-            else -> "$root/models"
-        }
+        val url = "$root/models"
         val connection = URL(url).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "GET"
@@ -83,7 +105,7 @@ internal object ProviderModels {
             connection.readTimeout = 15000
             connection.setRequestProperty("Accept", "application/json")
             when (provider) {
-                "Gemini" -> Unit
+                "Gemini" -> connection.setRequestProperty("x-goog-api-key", config.apiKey)
                 "Anthropic" -> {
                     connection.setRequestProperty("x-api-key", config.apiKey)
                     connection.setRequestProperty("anthropic-version", "2023-06-01")
@@ -111,5 +133,21 @@ internal object ProviderModels {
         }
     }
 
+    fun isAllowedBaseUrl(url: String): Boolean {
+        val clean = url.trim().trimEnd('/')
+        if (clean.startsWith("https://")) return true
+        if (!clean.startsWith("http://")) return false
+        val host = runCatching { URL(clean).host.lowercase() }.getOrElse { return false }
+        if (host == "localhost" || host == "127.0.0.1" || host == "::1") return true
+        if (host.startsWith("10.") || host.startsWith("192.168.")) return true
+        val parts = host.split('.')
+        if (parts.size == 4 && parts[0] == "172") {
+            val second = parts[1].toIntOrNull() ?: return false
+            return second in 16..31
+        }
+        return false
+    }
+
+    @Suppress("unused")
     private fun enc(value: String) = URLEncoder.encode(value, Charsets.UTF_8.name())
 }
