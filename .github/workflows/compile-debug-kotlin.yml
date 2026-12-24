@@ -23,7 +23,13 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platform-tools platforms;android-37'
+          packages: 'platform-tools'
+
+      - name: Install SDK platform for compileSdk 37
+        run: |
+          PKG=$(sdkmanager --list 2>/dev/null | grep -oE 'platforms;android-37(\.[0-9]+)?' | sort -V | tail -1)
+          echo "Installing $PKG"
+          yes | sdkmanager "$PKG"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
