@@ -78,6 +78,9 @@ internal class SkydiveCalls(
         }
     }
 
+    /** Additive entry point for UnifiedActionBridge to deliver normalized wire events. */
+    fun postWireEvent(eventJson: String) = post("message", eventJson)
+
     fun post(type: String, value: Any? = null, id: Long = 0) {
         if (closed) return
         scope.launch {
