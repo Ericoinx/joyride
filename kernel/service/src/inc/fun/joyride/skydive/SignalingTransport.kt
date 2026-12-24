@@ -9,7 +9,7 @@ import java.net.URL
 import java.nio.charset.StandardCharsets
 
 /** Vendor-neutral WebRTC signaling contract.
- *  Replaces direct coupling to SkydiveSignaling inside SkydivePeer. */
+ *  Decoupled WebRTC signaling contract for independent gateways. */
 internal interface SignalingTransport : AutoCloseable {
     data class Answer(val id: String, val sdp: String)
 
@@ -21,27 +21,6 @@ internal interface SignalingTransport : AutoCloseable {
 
     fun sendIceCandidate(sessionId: String, sdpMid: String, sdpMLineIndex: Int, candidate: String) {}
     fun onRemoteIceCandidate(listener: (String, Int, String) -> Unit) {}
-}
-
-/** Legacy adapter preserving 100% of existing Skydive behavior until Phase 6 removes it. */
-internal class SkydiveSignalingAdapter(
-    private val delegate: SkydiveSignaling,
-    private val onRefreshToken: () -> Unit = {}
-) : SignalingTransport {
-    override val requiresStimeV3: Boolean = true
-
-    override fun exchangeOffer(offerSdp: String, ink: Boolean): SignalingTransport.Answer {
-        val raw = try {
-            delegate.answer(offerSdp, ink)
-        } catch (e: SkydiveSignaling.Status) {
-            if (e.code != 401) throw e
-            onRefreshToken()
-            delegate.answer(offerSdp, ink)
-        }
-        return SignalingTransport.Answer(raw.id(), raw.sdp())
-    }
-
-    override fun close() = delegate.close()
 }
 
 /** Standard HTTP POST WebRTC signaling for independent API-key gateways.
