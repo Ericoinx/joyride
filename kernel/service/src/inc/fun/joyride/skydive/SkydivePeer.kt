@@ -40,7 +40,9 @@ internal class Description : SdpObserver {
 }
 
 internal class SkydivePeer(private val owner: SkydiveForeground, private val task: String,
-    private val permission: Intent, private var size: Pair<Int, Int>) : AutoCloseable {
+    private val permission: Intent, private var size: Pair<Int, Int>,
+    private val customTransport: SignalingTransport? = null,
+    private val requiresStimeV3: Boolean = (customTransport?.requiresStimeV3 ?: true)) : AutoCloseable {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "Skydive-WebRTC") }.asCoroutineDispatcher()
     private val scope = CoroutineScope(worker + SupervisorJob())
@@ -57,7 +59,7 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
     private var texture: SurfaceTextureHelper? = null
     private var capture: ScreenCapturerAndroid? = null
     @Volatile private var channel: DataChannel? = null
-    @Volatile private var exchange: SkydiveSignaling? = null
+    @Volatile private var exchange: SignalingTransport? = null
     @Volatile private var closed = false
     @Volatile private var live = false
     private val calls = SkydiveCalls(owner, ::send, ::activate, { outcome ->
@@ -110,7 +112,7 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
                             .put("input_window", epoch).put("frame_id", stamp).put("input_video_capture_ntp_ms", stamp)
                             .put("width", w).put("height", h))
                     }
-                }, { finish("Video encoding failed") })
+                }, { finish("Video encoding failed") }, injectStimeV3 = requiresStimeV3)
                 stage = "H.264"
                 check(encoder.supportedCodecs.isNotEmpty())
                 val builder = PeerConnectionFactory.builder().setVideoEncoderFactory(encoder)
@@ -123,7 +125,7 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
                     device?.release()
                 }
                 factory = f
-                val peer = checkNotNull(f.createPeerConnection(RTCConfiguration(emptyList()).apply {
+                val peer = checkNotNull(f.createPeerConnection(RTCConfiguration(customTransport?.iceServers ?: emptyList()).apply {
                     sdpSemantics = SdpSemantics.UNIFIED_PLAN
                     bundlePolicy = BundlePolicy.MAXBUNDLE
                     tcpCandidatePolicy = TcpCandidatePolicy.DISABLED
@@ -154,21 +156,20 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
                 stage = "Sign-in or signaling"
                 val answer = withContext(Dispatchers.IO) {
                     var refresh = false
-                    val signal = SkydiveSignaling({ login.access(refresh) }, SystemClock::elapsedRealtime,
-                        owner.handshake, Dispatchers.IO.asExecutor()).also { exchange = it }
+                    val transport = customTransport ?: SkydiveSignalingAdapter(
+                        SkydiveSignaling({ login.access(refresh) }, SystemClock::elapsedRealtime,
+                            owner.handshake, Dispatchers.IO.asExecutor()),
+                        onRefreshToken = { if (!closed) refresh = true }
+                    )
+                    exchange = transport
                     if (closed) error("Stopped")
-                    try { signal.answer(sdp, ink) }
-                    catch (e: SkydiveSignaling.Status) {
-                        if (e.code != 401 || closed) throw e
-                        refresh = true
-                        signal.answer(sdp, ink)
-                    }
+                    transport.exchangeOffer(sdp, ink)
                 }
                 if (closed) return@launch
                 stage = "Answer"
-                calls.post("start", JSONObject().put("id", answer.id()).put("task", task).put("ink", ink))
+                calls.post("start", JSONObject().put("id", answer.id).put("task", task).put("ink", ink))
                 Description().also { peer.setRemoteDescription(it,
-                    SessionDescription(SessionDescription.Type.ANSWER, answer.sdp())) }.await()
+                    SessionDescription(SessionDescription.Type.ANSWER, answer.sdp)) }.await()
             } catch (e: SkydiveSignaling.Status) {
                 finish("Skydive HTTP ${e.code} ${e.category}", e.accessDenied())
             } catch (e: Exception) {
