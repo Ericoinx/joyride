@@ -4,7 +4,6 @@ import android.content.*
 import android.media.projection.MediaProjection
 import android.os.*
 import android.util.Log
-import inc.`fun`.joyride.ChatLogin
 import kotlinx.coroutines.*
 import org.webrtc.audio.JavaAudioDeviceModule
 import org.json.JSONObject
@@ -42,11 +41,10 @@ internal class Description : SdpObserver {
 internal class SkydivePeer(private val owner: SkydiveForeground, private val task: String,
     private val permission: Intent, private var size: Pair<Int, Int>,
     private val customTransport: SignalingTransport? = null,
-    private val requiresStimeV3: Boolean = (customTransport?.requiresStimeV3 ?: true)) : AutoCloseable {
+    private val requiresStimeV3: Boolean = (customTransport?.requiresStimeV3 ?: false)) : AutoCloseable {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "Skydive-WebRTC") }.asCoroutineDispatcher()
     private val scope = CoroutineScope(worker + SupervisorJob())
-    private val login = ChatLogin(owner)
     private val voice = task.isEmpty()
     private val ink = true
     private var egl: EglBase? = null
@@ -155,12 +153,8 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
                 if (closed) return@launch
                 stage = "Sign-in or signaling"
                 val answer = withContext(Dispatchers.IO) {
-                    var refresh = false
-                    val transport = customTransport ?: SkydiveSignalingAdapter(
-                        SkydiveSignaling({ login.access(refresh) }, SystemClock::elapsedRealtime,
-                            owner.handshake, Dispatchers.IO.asExecutor()),
-                        onRefreshToken = { if (!closed) refresh = true }
-                    )
+                    val transport = customTransport
+                        ?: error("Configure an independent WebRTC SignalingTransport before starting a peer session.")
                     exchange = transport
                     if (closed) error("Stopped")
                     transport.exchangeOffer(sdp, ink)
@@ -170,8 +164,6 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
                 calls.post("start", JSONObject().put("id", answer.id).put("task", task).put("ink", ink))
                 Description().also { peer.setRemoteDescription(it,
                     SessionDescription(SessionDescription.Type.ANSWER, answer.sdp)) }.await()
-            } catch (e: SkydiveSignaling.Status) {
-                finish("Skydive HTTP ${e.code} ${e.category}", e.accessDenied())
             } catch (e: Exception) {
                 Log.w("Joyride", "$stage failed: " + e.javaClass.simpleName)
                 finish("$stage failed")
