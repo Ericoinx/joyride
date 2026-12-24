@@ -22,9 +22,8 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-
-      - name: Install SDK platform for compileSdk 37
-        run: sdkmanager "platforms;android-37"
+        with:
+          packages: 'platform-tools platforms;android-37'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
