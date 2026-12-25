@@ -47,7 +47,7 @@ class ProviderSettingsActivity : Activity() {
                 this.hint = hint
                 setText(value)
                 inputType = type
-                singleLine = true
+                isSingleLine = true
                 setTextColor(-1)
                 setHintTextColor(0xff888888.toInt())
                 setPadding(dp(14), dp(12), dp(14), dp(12))
