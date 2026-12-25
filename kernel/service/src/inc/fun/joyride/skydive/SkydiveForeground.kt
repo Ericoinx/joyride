@@ -11,7 +11,10 @@ import android.util.Log
 import android.view.WindowManager
 import android.widget.Toast
 import inc.`fun`.joyride.MainActivity
+import inc.`fun`.joyride.ProviderConfigStore
+import inc.`fun`.joyride.ProviderRegistry
 import inc.`fun`.joyride.R
+import inc.`fun`.joyride.SelectedTrack
 import inc.`fun`.joyride.StartWidget
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +38,7 @@ class SkydiveForeground : android.app.Service() {
     private var controls: SkydiveOverlays? = null
     private var gesture: SkydiveGesture? = null
     private var peer: SkydivePeer? = null
+    private var realtimeBridge: RealtimeSessionBridge? = null
     private var target: SkydiveWindows.Target? = null
     private var serial = 0L
     private var w = 0
@@ -70,17 +74,48 @@ class SkydiveForeground : android.app.Service() {
         current.value = this
         registerReceiver(locked, IntentFilter(Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED)
         try {
+            val config = ProviderConfigStore.load(this)
+            val isLocalHttp = config.baseUrl.trim().startsWith("http://")
+            if (config.model.isBlank() || (config.apiKey.isBlank() && !isLocalHttp)) {
+                end("Configure an AI provider and API key in Provider Settings.")
+                return START_NOT_STICKY
+            }
+            val binding = ProviderRegistry.build(config)
             screen = ax.getSystemService(WindowManager::class.java)!!.maximumWindowMetrics.bounds
             controls = SkydiveOverlays(ax, timing.getJSONObject("overlay").getLong("announcementMs"))
             gesture = SkydiveGesture(ax, screen, controls!!, timing.getJSONObject("input").getLong("skydiveHoldMs"))
             MainActivity.update(getString(R.string.connecting))
             StartWidget.refresh(this)
             check(ax.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME))
-            peer = SkydivePeer(this, task, projection, captureSize()).also { it.start() }
+            if (binding.track == SelectedTrack.REALTIME_WEBRTC && binding.webrtcSignaling != null) {
+                peer = SkydivePeer(
+                    this, task, projection, captureSize(),
+                    customTransport = binding.webrtcSignaling,
+                    requiresStimeV3 = binding.capabilities.requiresStimeV3
+                ).also { it.start() }
+            } else {
+                val engine = binding.realtimeEngine
+                    ?: error("No adapter available for selected provider.")
+                val streamAudio = binding.capabilities.realtimeAudioIn && binding.capabilities.realtimeAudioOut
+                realtimeBridge = RealtimeSessionBridge(
+                    owner = this,
+                    engine = engine,
+                    permission = projection,
+                    size = captureSize(),
+                    voice = task.isEmpty(),
+                    streamAudio = streamAudio,
+                    sendVisionFrames = binding.capabilities.vision,
+                    onConnected = { voiceActive -> connected(voiceActive) },
+                    onEnd = { reason -> end(reason) }
+                ).also { it.start() }
+            }
             main.postDelayed(deadline, handshake.toLong())
             main.postDelayed({ end(getString(R.string.pill_timeout), timedOut = true) },
                 transport.getLong("skydiveCallMs"))
-        } catch (_: Exception) { end("Could not start screen sharing. Check app control and try again.") }
+        } catch (e: Exception) {
+            Log.w("Joyride", "Session start failed: ${e.javaClass.simpleName}: ${e.message}")
+            end("Could not start session: ${e.message ?: "Check provider settings and app control."}")
+        }
         return START_NOT_STICKY
     }
 
@@ -91,6 +126,36 @@ class SkydiveForeground : android.app.Service() {
         MainActivity.update(getString(if (voice) R.string.listening else R.string.working))
         observe()
         Log.i("Joyride", "Connected in ${SystemClock.elapsedRealtime()-start} ms")
+    }
+
+    fun showTranscript(text: String) {
+        if (active !== this || text.isBlank()) return
+        controls?.announce(text)
+    }
+
+    fun performGlobal(action: Int): Boolean {
+        if (active !== this || !::ax.isInitialized) return false
+        return ax.performGlobalAction(action)
+    }
+
+    fun launchApp(query: String): Boolean {
+        if (active !== this) return false
+        return runCatching {
+            val byPkg = packageManager.getLaunchIntentForPackage(query)
+            if (byPkg != null) {
+                ax.startActivity(byPkg.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return true
+            }
+            val apps = packageManager.getInstalledApplications(0)
+            val match = apps.firstOrNull {
+                packageManager.getApplicationLabel(it).toString().equals(query, ignoreCase = true)
+            } ?: apps.firstOrNull {
+                packageManager.getApplicationLabel(it).toString().contains(query, ignoreCase = true)
+            } ?: return false
+            val intent = packageManager.getLaunchIntentForPackage(match.packageName) ?: return false
+            ax.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        }.getOrDefault(false)
     }
 
     private fun captureSize() = SkydiveVideo.captureSize(screen.width(), screen.height())
@@ -113,6 +178,7 @@ class SkydiveForeground : android.app.Service() {
             w = 0
             h = 0
             peer?.resize(captureSize())
+            realtimeBridge?.resize(captureSize())
         }
         controls?.targetChanged(next != null)
         target = next
@@ -123,6 +189,7 @@ class SkydiveForeground : android.app.Service() {
         generation = if (target == null) -1L else ++serial
         gesture?.cancel()
         peer?.interrupt()
+        realtimeBridge?.interrupt()
     }
 
     fun frame(epoch: Long, stamp: Long, width: Int, height: Int): Boolean {
@@ -185,6 +252,9 @@ class SkydiveForeground : android.app.Service() {
         gesture?.cancel()
         unregisterReceiver(locked)
         peer?.close()
+        peer = null
+        realtimeBridge?.close()
+        realtimeBridge = null
         val pillShown = try {
             timedOut && reason != null && controls?.showEndPill(reason) == true
         } catch (e: RuntimeException) {

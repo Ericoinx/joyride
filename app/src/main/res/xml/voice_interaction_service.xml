@@ -1,0 +1,6 @@
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="inc.fun.joyride.JoyrideAssistantSessionService"
+    android:recognitionService="inc.fun.joyride.JoyrideRecognitionService"
+    android:settingsActivity="inc.fun.joyride.ProviderSettingsActivity"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="false" />

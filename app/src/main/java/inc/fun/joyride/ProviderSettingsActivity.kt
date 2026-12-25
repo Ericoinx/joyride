@@ -140,7 +140,23 @@ class ProviderSettingsActivity : Activity() {
             text = "Back"
             setOnClickListener { finish() }
         }, ViewGroup.LayoutParams(-1, dp(48)))
-        setContentView(ScrollView(this).apply { addView(page) })
+        val scroll = ScrollView(this).apply {
+            addView(page)
+            setOnApplyWindowInsetsListener { v, insets ->
+                val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                insets
+            }
+        }
+        setContentView(scroll)
+
+        val watcher = object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: android.text.Editable?) = updateCapabilities()
+        }
+        baseUrl.addTextChangedListener(watcher)
+        model.addTextChangedListener(watcher)
 
         provider.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
@@ -158,7 +174,9 @@ class ProviderSettingsActivity : Activity() {
         val url = baseUrl.text.toString().trim().trimEnd('/')
         require(ProviderModels.isAllowedBaseUrl(url)) { "API base URL must use HTTPS (or HTTP only for localhost/LAN)." }
         require(model.text.toString().isNotBlank()) { "Enter a model name." }
-        require(apiKey.text.toString().isNotBlank()) { "Enter an API key." }
+        if (!url.startsWith("http://")) {
+            require(apiKey.text.toString().isNotBlank()) { "Enter an API key." }
+        }
         ProviderConfigStore.save(this, ProviderConfig(name, url,
             model.text.toString().trim(), apiKey.text.toString()))
     }

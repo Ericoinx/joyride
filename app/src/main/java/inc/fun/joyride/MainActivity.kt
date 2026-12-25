@@ -368,6 +368,14 @@ class MainActivity : ComponentActivity() {
             startActivity(Intent(this, ProviderSettingsActivity::class.java))
             true
         }
+        options.menu.add("Default digital assistant").setOnMenuItemClickListener {
+            try {
+                startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(this, "Open Default apps → Digital assistant app in Android Settings.", Toast.LENGTH_LONG).show()
+            }
+            true
+        }
         options.menu.add(R.string.sign_out).setOnMenuItemClickListener {
             accessDenied = false
             awaitingLogin = false
@@ -475,7 +483,7 @@ class MainActivity : ComponentActivity() {
         private const val MICROPHONE = 1
         private const val SCREEN = 2
         private val visible = MutableStateFlow<MainActivity?>(null)
-        private val loginScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineName("ChatGPT sign-in"))
+        private val loginScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineName("Provider setup"))
         private const val RETURN_TIMEOUT_MS = 180_000L
         private suspend fun awaitActivity() = withTimeout(RETURN_TIMEOUT_MS) { visible.filterNotNull().first() }
 
